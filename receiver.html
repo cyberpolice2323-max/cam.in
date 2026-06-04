@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Admin Dashboard - Live Monitor</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body { 
+            font-family: 'Segoe UI', Arial, sans-serif; 
+            background: #1a1a2e;
+            min-height: 100vh;
+            color: white;
+        }
+        .header {
+            background: linear-gradient(135deg, #0f3460 0%, #16213e 100%);
+            padding: 20px 40px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.3);
+        }
+        .header h1 {
+            font-size: 24px;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 350px 1fr;
+            gap: 20px;
+            padding: 20px;
+            height: calc(100vh - 80px);
+        }
+        .notifications-panel {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 20px;
+            overflow-y: auto;
+        }
+        .notifications-panel h2 {
+            font-size: 18px;
+            margin-bottom: 20px;
+            color: #e94560;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .notification {
+            background: #0f3460;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 12px;
+            border-left: 4px solid #e94560;
+            animation: slideIn 0.3s ease;
+        }
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateX(-20px);
+            }
+            to {
+                opacity: 1;
+                transform: translateX(0);
+            }
+        }
+        .notification .email {
+            font-weight: 600;
+            color: #00d9ff;
+            margin-bottom: 5px;
+        }
+        .notification .time {
+            font-size: 12px;
+            color: #888;
+        }
+        .video-panel {
+            background: #16213e;
+            border-radius: 12px;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+        }
+        .video-panel h2 {
+            font-size: 18px;
+            margin-bottom: 20px;
+            color: #00d9ff;
+        }
+        video {
+            width: 100%;
+            border-radius: 8px;
+            background: #000;
+            flex-grow: 1;
+            object-fit: cover;
+        }
+        .status-indicator {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            background: #0f3460;
+            border-radius: 20px;
+            font-size: 14px;
+            margin-top: 15px;
+        }
+        .status-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            background: #e94560;
+            animation: pulse 2s infinite;
+        }
+        .status-dot.active {
+            background: #28a745;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .empty-state {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #666;
+            font-size: 18px;
+            flex-direction: column;
+            gap: 15px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🛡️ Admin Dashboard</h1>
+    </div>
+
+    <div class="container">
+        <div class="notifications-panel">
+            <h2>🔔 Activity Log</h2>
+            <div id="notifications-list"></div>
+        </div>
+
+        <div class="video-panel">
+            <h2>📹 Live Camera Feed</h2>
+            <div id="video-container">
+                <div class="empty-state" id="empty-state">
+                    <span>Waiting for user to connect...</span>
+                </div>
+                <video id="remoteVideo" autoplay playsinline style="display: none;"></video>
+            </div>
+            <div class="status-indicator">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="status-text">Disconnected</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const ws = new WebSocket('ws://' + window.location.host);
+        const pc = new RTCPeerConnection({
+            iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+        });
+
+        pc.ontrack = (event) => {
+            document.getElementById('remoteVideo').srcObject = event.streams[0];
+            document.getElementById('remoteVideo').style.display = 'block';
+            document.getElementById('empty-state').style.display = 'none';
+            document.getElementById('status-dot').classList.add('active');
+            document.getElementById('status-text').textContent = 'Live - Streaming Active';
+        };
+
+        ws.onopen = () => {
+            ws.send(JSON.stringify({ type: 'register-receiver' }));
+        };
+
+        ws.onmessage = async (event) => {
+            const data = JSON.parse(event.data);
+            
+            switch (data.type) {
+                case 'user-connected':
+                    addNotification(data);
+                    break;
+                case 'offer':
+                    await pc.setRemoteDescription(new RTCSessionDescription(data));
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    ws.send(JSON.stringify({ type: 'answer', sdp: pc.localDescription, target: 'sender' }));
+                    break;
+                case 'candidate':
+                    await pc.addIceCandidate(new RTCIceCandidate(data.candidate));
+                    break;
+            }
+        };
+
+        pc.onicecandidate = (event) => {
+            if (event.candidate) {
+                ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate, target: 'sender' }));
+            }
+        };
+
+        function addNotification(data) {
+            const list = document.getElementById('notifications-list');
+            const time = new Date(data.timestamp).toLocaleTimeString();
+            
+            const notification = document.createElement('div');
+            notification.className = 'notification';
+            notification.innerHTML = `
+                <div class="email">${data.email}</div>
+                <div class="time">${time} - Camera accessed</div>
+            `;
+            
+            list.insertBefore(notification, list.firstChild);
+            
+            // Play a beep sound
+            playBeep();
+        }
+
+        function playBeep() {
+            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            const oscillator = audioContext.createOscillator();
+            const gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = 800;
+            oscillator.type = 'sine';
+            
+            gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            gainNode.gain.exponentialRampToValueAtTime(0.01, audioContext.currentTime + 0.5);
+            
+            oscillator.start(audioContext.currentTime);
+            oscillator.stop(audioContext.currentTime + 0.5);
+        }
+    </script>
+</body>
+</html>
